@@ -439,6 +439,15 @@ gcc -std=gnu11 -fshort-wchar -g -O1 -fsanitize=undefined -fsanitize-trap=undefin
 Before a release, also check by hand that a double-click calls `cb` once, a
 fast double right-click opens one menu, and the icon from `icon_id` shows.
 
+Two programs in `test/manual/` help with checks that need the real desktop;
+the comment at the top of each says how to build and run it. `restart.c`
+shows an icon and prints when Explorer loses it and when it is back: restart
+Windows Explorer from Task Manager while it runs. `scaling.c` prints the icon
+size Windows gives the program and the size wintray loaded, with and without
+DPI awareness. Explorer remembers each program that showed an icon, under
+`HKCU\Control Panel\NotifyIconSettings`, so delete their entries afterwards
+or they stay listed in Settings.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The API is based on
