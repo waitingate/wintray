@@ -397,8 +397,10 @@ int wintray_init(struct wintray *tray)
     wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     // Hidden window for the icon messages. Not a message-only window, because
-    // those don't receive broadcasts such as TaskbarCreated.
-    WNDCLASSW wc = {0};
+    // those don't receive broadcasts such as TaskbarCreated. Static, so it is
+    // zero from the start: for = {0} 64-bit MSVC calls memset, which isn't
+    // there without the C runtime.
+    static WNDCLASSW wc;
     wc.lpfnWndProc   = wnd_proc;
     wc.hInstance     = this_module();
     wc.lpszClassName = CLASS_NAME;
