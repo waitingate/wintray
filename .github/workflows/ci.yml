@@ -1,10 +1,14 @@
 name: CI
 
-# Tags are left out: a tag points at a commit that already ran on main.
+# Tags are left out: a tag points at a commit that already ran on main. The
+# weekly run shows a change in the runner image or in Ubuntu's compilers before
+# the next push does; GitHub stops it after 60 days without activity in the repo.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * 1'                # Mondays 03:17 UTC, off the full hour
 
 # The jobs only read the code: a read-only token, which checkout doesn't keep.
 permissions:
@@ -21,17 +25,18 @@ jobs:
       - name: Install MinGW-w64
         timeout-minutes: 12
         run: |
-          # Only the two compilers the build uses.
-          pkgs="gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32"
+          # The two C compilers the build uses, and the 64-bit C++ one for the
+          # README's C++ example.
+          pkgs="gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32 g++-mingw-w64-x86-64-win32"
           apt="apt-get -y --no-install-recommends"
           sudo $apt update
-          # Azure's mirror sometimes sends these 120 MB at about 100 KB/s, and apt has
-          # no minimum speed. If the download fails or takes over a minute, Ubuntu's
-          # main archive goes first in the image's mirror list, and the image's own
-          # mirrors stay behind it as fallbacks (apt reads the priority only after a
-          # tab). Only the download is timed, so the limit never stops dpkg halfway.
-          # Under sudo, timeout also signals apt's download processes, which then
-          # leave a half-fetched file ready to resume.
+          # Azure's mirror sometimes sends these, over 120 MB, at about 100 KB/s, and
+          # apt has no minimum speed. If the download fails or takes over a minute,
+          # Ubuntu's main archive goes first in the image's mirror list, and the
+          # image's own mirrors stay behind it as fallbacks (apt reads the priority
+          # only after a tab). Only the download is timed, so the limit never stops
+          # dpkg halfway. Under sudo, timeout also signals apt's download processes,
+          # which then leave a half-fetched file ready to resume.
           if ! sudo timeout 60 $apt install --download-only $pkgs; then
             printf 'http://archive.ubuntu.com/ubuntu/\tpriority:0\n' | sudo tee -a /etc/apt/apt-mirrors.txt
           fi
@@ -44,6 +49,29 @@ jobs:
             # (ld warns that the DLL has no entry point; nothing ever runs it.)
             $t-w64-mingw32-gcc-win32 -shared -nostdlib -o wintray-$t.dll wintray-$t.o -lkernel32 -luser32 -lshell32
           done
+      - name: Build the README's examples
+        run: |
+          # Each complete example (a c or cpp block with a main()), built with the
+          # README's command for it plus -Wall -Werror, and the C ones as C++20 too,
+          # as the README promises. -I. finds wintray.h, which the README keeps next
+          # to the program.
+          mkdir ex
+          awk '/^```(c|cpp)$/ {n++; f = "ex/" n "." substr($0, 4); on = 1; next} /^```/ {on = 0; next} on {print > f}' README.md
+          cc=x86_64-w64-mingw32-gcc-win32
+          cxx=x86_64-w64-mingw32-g++-win32
+          $cc -c -Os wintray.c -o ex/wintray.o
+          built=0
+          for f in ex/*.c ex/*.cpp; do
+            grep -qs 'main(' "$f" || continue      # a fragment, not a program
+            case $f in
+              *.c)   $cc -Os -s -mwindows -static -Wall -Werror -I. -o "${f%.*}.exe" "$f" wintray.c -luser32 -lshell32
+                     $cxx -std=c++20 -x c++ -fsyntax-only -Wall -Werror -I. "$f" ;;
+              *.cpp) $cxx -Os -s -mwindows -static -Wall -Werror -I. -o "${f%.*}.exe" "$f" ex/wintray.o -luser32 -lshell32 ;;
+            esac
+            built=$((built + 1))
+          done
+          echo "::notice::built $built examples from README.md"
+          test $built -gt 0
 
   # The logic tests need only the runner's own gcc, so they don't wait for MinGW.
   test:
