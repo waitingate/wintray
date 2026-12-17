@@ -92,3 +92,60 @@ jobs:
           awk '/^extern "C"/ {on = 1; next} on && /^#ifdef __cplusplus/ {exit} on && !/^#endif/' wintray.h > api-h.txt
           awk '/^## API/ {api = 1} api && /^```/ {if (on) exit; on = 1; next} on' README.md > api-r.txt
           test -s api-h.txt && test -s api-r.txt && diff -B api-h.txt api-r.txt
+
+  # MSVC, which GitHub's Windows image has: wintray.c with every warning an error
+  # and without the C runtime, and the README's examples the way a new Visual
+  # Studio project builds them (/W3). The job log needs a login to read, so a
+  # failed command's output goes into an annotation.
+  msvc:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build with MSVC
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=${{ matrix.arch }} -no_logo"
+          $failed = 0
+          function Invoke-Build([string]$what, [scriptblock]$cmd) {
+            $out = & $cmd 2>&1 | Out-String
+            if ($LASTEXITCODE) {
+              $script:failed++
+              $msg = $out.Trim() -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+              "::error title=$what::$msg"
+            }
+          }
+          # /GS- because the stack check calls into the C runtime.
+          Invoke-Build "wintray.c" { cl /nologo /std:c11 /W4 /WX /O1 /GS- /c wintray.c }
+          # No C runtime: the object must link with nothing but these three Windows DLLs.
+          Invoke-Build "no C runtime" { link /nologo /DLL /NOENTRY /NODEFAULTLIB /OUT:wintray-check.dll wintray.obj kernel32.lib user32.lib shell32.lib }
+          # Each complete example (a c or cpp block with a main()).
+          $n = 0; $built = 0; $lang = $null; $lines = @()
+          foreach ($line in Get-Content README.md) {
+            if (-not $lang) {
+              if ($line -match '^```(c|cpp)$') { $lang = $Matches[1]; $lines = @() }
+            } elseif ($line -notmatch '^```') {
+              $lines += $line
+            } else {
+              $n++
+              if ($lines -match 'main\(') {
+                $f = "ex$n.$lang"
+                Set-Content $f $lines
+                if ($lang -eq 'c') { Invoke-Build $f { cl /nologo /std:c11 /W3 /WX $f wintray.c user32.lib shell32.lib } }
+                else { Invoke-Build $f { cl /nologo /std:c++20 /W3 /WX /EHsc $f wintray.obj user32.lib shell32.lib } }
+                $built++
+              }
+              $lang = $null
+            }
+          }
+          $ver = (cl 2>&1 | Select-Object -First 1) -replace '^.*Version ', ''
+          "::notice title=MSVC ${{ matrix.arch }}::compiler $ver, $built examples from README.md, $failed failed"
+          exit [int]($failed -gt 0 -or $built -eq 0)
