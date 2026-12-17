@@ -30,8 +30,10 @@ static HICON own_icon;               // the icon in nid if we loaded it, else NU
 static int   menu_open;
 static int   update_pending;         // wintray_update() was called while the menu was open
 static UINT  wm_taskbar_created;
-static struct wintray_menu_item *items[MAX_ITEMS];  // indexed by command ID - ID_FIRST
-static struct {                      // each item as the menu shows it, besides its text
+// The menu's items by command ID - ID_FIRST: the caller's item, and its cb and
+// flags as the menu shows them (the text is in the menu itself).
+static struct {
+    struct wintray_menu_item *item;
     void (*cb)(struct wintray_menu_item *);
     UINT flags;                      // MF_GRAYED also when a submenu above it is grayed out
 } built[MAX_ITEMS];
@@ -115,7 +117,7 @@ static HMENU build_menu(struct wintray_menu_item *m, int depth, UINT above)
                 AppendMenuW(menu, flags | MF_POPUP, (UINT_PTR)sub, text);
             }
         } else if (item_count < MAX_ITEMS) {
-            items[item_count] = m;
+            built[item_count].item = m;
             built[item_count].cb = m->cb;
             built[item_count].flags = flags | above;
             AppendMenuW(menu, flags, ID_FIRST + item_count++, text);
@@ -298,8 +300,12 @@ static void show_menu(void)
     UINT i = cmd - ID_FIRST;         // cmd 0 (nothing chosen) wraps around
     if (update_pending && !update_and_check(i))
         return;
-    if (i < item_count && items[i]->cb)
-        items[i]->cb(items[i]);
+    if (i >= item_count)
+        return;
+    // The item's cb now, not built[i].cb: a change made without an update counts.
+    struct wintray_menu_item *m = built[i].item;
+    if (m->cb)
+        m->cb(m);
 }
 
 // Runs on WM_DESTROY, so it also cleans up when the window is closed by

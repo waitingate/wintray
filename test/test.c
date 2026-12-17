@@ -846,6 +846,7 @@ static struct wintray t_pick = {NULL, "t", NULL, pick, 1};
 static struct wintray t_alt = {NULL, "alt", NULL, menu1, 1};
 static char label[8];                       // A's text, which rewrite_a changes in place
 static void rename_a_quietly(void) { dyn[0].text = "X"; }   // no update
+static void recall_a_quietly(void) { dyn[0].cb = other_cb; }
 static void rename_a(void) { rename_a_quietly(); wintray_update(&t_dyn); }
 static void rewrite_a(void) { strcpy(label, "X"); wintray_update(&t_dyn); }
 static void recall_a(void) { dyn[0].cb = other_cb; wintray_update(&t_dyn); }
@@ -954,6 +955,7 @@ static void test_menu(void)
     CHECK(click_dyn(switch_to_pick, ID_FIRST + 1) == 0 && other_calls == 0);   // "Second" there now
     CHECK(click_dyn(NULL, ID_FIRST) == 1);          // no update while it was open
     CHECK(click_dyn(rename_a_quietly, ID_FIRST) == 1 && last_item == &dyn[0]);   // no update: it counts
+    CHECK(click_dyn(recall_a_quietly, ID_FIRST) == 0 && other_calls == 1 && last_item == &dyn[0]);   // a new cb too
     stop();
 }
 
