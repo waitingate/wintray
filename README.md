@@ -390,7 +390,8 @@ struct wintray *wintray_get_instance(void);
   program; in a DLL it is the host program's choice.
 - wintray needs C99 or later. With other compilers, add `wintray.c` to your
   project and link `user32` and `shell32`, and `kernel32` if your project
-  leaves out the default libraries. I haven't tried MSVC yet. Without the C
+  leaves out the default libraries. It builds with MSVC too: CI checks x64 and
+  x86 with `/std:c11 /W4 /WX`, also without the C runtime. Without the C
   runtime, turn off its checks that call into the runtime: `/GS-`, and in a
   new Visual Studio project also the SDL checks (`/sdl-`), the run-time
   checks (no `/RTC1`) and Just My Code (`/JMC-`). With GCC, leave out
@@ -426,7 +427,8 @@ Windows 11; earlier versions were also run under Wine.
 
 On Linux, `sh test/run.sh` tests the library against fake Win32 functions,
 including clicks at awkward moments. GitHub Actions runs it for every push to
-main and every pull request.
+main and every pull request, and once a week. It also builds `wintray.c` with
+MinGW-w64 and with MSVC, 64 and 32 bit, and the examples above.
 The same tests also build on Windows with MinGW, without AddressSanitizer:
 
 ```
