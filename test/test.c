@@ -283,6 +283,7 @@ BOOL DestroyIcon(HICON i)
     return TRUE;
 }
 int GetSystemMetrics(int i) { (void)i; return 16; }
+static int full_path_error;                 // GetFullPathNameW fails (1) or needs a bigger buffer (2)
 // As on Windows 11: slashes become backslashes, empty and "." parts go, ".."
 // takes off the part before it but never the drive or "\\server\share", dots
 // and spaces at the end go, and a file named NUL in any folder is the device
@@ -293,6 +294,10 @@ DWORD GetFullPathNameW(LPCWSTR p, DWORD size, wchar_t *out, wchar_t **file)
     wchar_t r[2 * MAX_PATH];
     int n = 0, i;
     CHECK(file == NULL && wlen(p) < MAX_PATH);
+    if (full_path_error) {                          // out holds no result then: here, a
+        memcpy(out, L"C:\\g", 5 * sizeof *out);     // file that loads if it is used anyway
+        return full_path_error == 1 ? 0 : size + 1;
+    }
     if (slash(p[0]) && slash(p[1])) {
         r[n++] = '\\';
         r[n++] = '\\';
@@ -352,6 +357,7 @@ DWORD GetFullPathNameW(LPCWSTR p, DWORD size, wchar_t *out, wchar_t **file)
 #define WM_NCCREATE        0x0081
 #define WM_SYSKEYDOWN      0x0104
 #define VK_F4              0x73
+#define SC_SCREENSAVE      0xF140
 struct cls { int used; LPCWSTR name; HINSTANCE inst; WNDPROC proc; UINT style; int windows; };
 static struct cls classes[8];
 static struct cls *find_class(LPCWSTR name, HINSTANCE inst)
@@ -518,6 +524,7 @@ BOOL SetForegroundWindow(HWND h) { foreground = h; return TRUE; }
 static int nulls_posted;
 BOOL PostMessageW(HWND h, UINT m, WPARAM w, LPARAM l) { (void)w; (void)l; nulls_posted += h && m == WM_NULL; return TRUE; }
 void PostQuitMessage(int c) { (void)c; quit_posted++; }
+static int screen_saver;                    // times DefWindowProcW started the screen saver
 // What Windows does with the messages wintray leaves to it. Alt+F4 is as in
 // Wine, which sends SC_CLOSE unless the window's class has CS_NOCLOSE; Windows
 // 11 ignores Alt+F4 for this window. Wine posts the SC_CLOSE; here it comes at
@@ -536,6 +543,8 @@ LRESULT DefWindowProcW(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_SYSCOMMAND && ((w & 0xFFF0) == SC_MINIMIZE || (w & 0xFFF0) == SC_MAXIMIZE ||
                                (w & 0xFFF0) == SC_RESTORE))
         WIN(h).shown = 1;                   // a hidden window shows, with a taskbar button
+    if (m == WM_SYSCOMMAND && (w & 0xFFF0) == SC_SCREENSAVE)
+        screen_saver++;
     if (m == WM_CLOSE)
         DestroyWindow(h);
     return 0;
@@ -990,6 +999,12 @@ static void test_closing(void)
     CHECK(c && c->proc == wnd_proc);
     CHECK(wintray_init(&t_menu) == -1);             // already running
     stop();
+    CHECK(RegisterClassW(&old) != 0);               // the same with a window left, so it can't
+    HWND left = CreateWindowW(CLASS_NAME, L"", 0, 0, 0, 0, 0, NULL, NULL, old.hInstance, NULL);
+    CHECK(wintray_init(&t_menu) == -1 && hwnd == NULL);   // be replaced: no window of the old class
+    without_window();
+    DestroyWindow(left);
+    UnregisterClassW(CLASS_NAME, old.hInstance);
     CHECK(wintray_init(NULL) == -1);
 
     start(&t_menu);
@@ -1059,6 +1074,9 @@ static void test_closing(void)
     for (int i = 0; i < (int)ARRAYSIZE(sc); i++)
         wnd_proc(W, WM_SYSCOMMAND, sc[i], 0);
     CHECK(hwnd == W && !WIN(W).shown && quit_posted == 0);   // do nothing
+    screen_saver = 0;
+    wnd_proc(W, WM_SYSCOMMAND, SC_SCREENSAVE, 0);
+    CHECK(screen_saver == 1);                       // the others still go to DefWindowProcW
     stop();
 
     start(&t_menu);                                 // exit and init inside the open menu
@@ -1141,6 +1159,12 @@ static void test_icons(void)
         t.icon_filepath = refused[i]; wintray_update(&t);
         CHECK(tray_icon() == SHARED);
     }
+    t.icon_filepath = "C:\\good.ico";               // nor does a path GetFullPathNameW fails
+    full_path_error = 1; wintray_update(&t);        // on, or resolves past the buffer
+    CHECK(tray_icon() == SHARED);
+    full_path_error = 2; wintray_update(&t);
+    CHECK(tray_icon() == SHARED);
+    full_path_error = 0;
     CHECK(file_loads == 0);
     static char path[MAX_PATH + 1];                 // a path is used whole or not at all:
     memcpy(path, "C:\\", 3);
@@ -1221,6 +1245,14 @@ static void test_explorer(void)
     notify_on = NIM_MODIFY; notify_hook = update_lost;   // for Explorer, which loses it
     wintray_update(&t_menu);
     CHECK(timer_hwnd == W && wsame(nid.szTip, L"two"));   // the newer one is retried
+    stop();
+    start(&t_menu);                                 // the same with the icon gone, so the older
+    forget_icons();                                 // call's NIM_MODIFY fails too: it leaves
+    notify_on = NIM_MODIFY; notify_hook = update_lost;   // NIM_ADD to the newer call's timer
+    wintray_update(&t_menu);
+    CHECK(nshown == 0 && timer_hwnd == W);
+    wnd_proc(W, WM_TIMER, timer_id, 0);
+    CHECK(nshown == 1 && wsame(shown[0].tip, L"two") && timer_hwnd == NULL);
     stop();
 }
 
