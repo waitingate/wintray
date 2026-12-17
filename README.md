@@ -380,6 +380,14 @@ struct wintray *wintray_get_instance(void);
   in a DLL, `ImmDisableIME(GetCurrentThreadId())` turns it off for that thread
   only. wintray doesn't do this itself, because it would turn off Chinese,
   Japanese and Korean typing in the program's own windows.
+- On a screen scaled above 100%, Windows tells a program that isn't DPI aware
+  that small icons are 16 pixels, and stretches what it shows, the menu too.
+  At 150% the icon is then a 16x16 picture blown up to 24 pixels, and blurry.
+  Call `SetProcessDPIAware()` before `wintray_init()`, or declare DPI
+  awareness in the program's manifest, and wintray loads the size the screen
+  uses: 20, 24 or 32 pixels at 125, 150 or 200%, so put those sizes in the
+  icon. wintray doesn't do this itself, because it applies to the whole
+  program; in a DLL it is the host program's choice.
 - wintray needs C99 or later. With other compilers, add `wintray.c` to your
   project and link `user32` and `shell32`, and `kernel32` if your project
   leaves out the default libraries. I haven't tried MSVC yet. Without the C
